@@ -1,0 +1,407 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <script>
+        // 管理者権限のチェック。無ければルートへ弾く
+        if (sessionStorage.getItem('isAdmin') !== 'true') {
+            window.location.href = 'index.html';
+        }
+    </script>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>管理画面 - 部活動統合管理システム</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="style.css">
+    <script src="/socket.io/socket.io.js"></script>
+    <link rel="manifest" href="/manifest.json">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="部活動統合管理システム">
+    <link rel="apple-touch-icon" href="/icon.svg">
+    <script>
+        if ('serviceWorker' in navigator) {
+            window.addEventListener('load', () => {
+                navigator.serviceWorker.register('/sw.js').catch(err => console.log('SW setup failed: ', err));
+            });
+        }
+    </script>
+</head>
+<body class="admin-page" style="display: flex; justify-content: center; padding: 40px 20px;">
+    <!-- グローバルナビゲーション -->
+    <input type="checkbox" id="nav-toggle" class="nav-toggle">
+    <label for="nav-toggle" class="nav-hamburger">
+        <span class="bar"></span><span class="bar"></span><span class="bar"></span>
+    </label>
+    <div class="nav-overlay" onclick="document.getElementById('nav-toggle').checked = false;"></div>
+    <nav class="nav-sidebar">
+        <div class="nav-header">管理者メニュー</div>
+        <ul class="nav-links">
+            <li><a href="admin.html">管理者設定</a></li>
+            <li><a href="history.html">活動履歴</a></li>
+            <li><a href="qr-cards.html">バーコード発行</a></li>
+            <li><a href="index.html">ログイン画面に戻る</a></li>
+        </ul>
+    </nav>
+    <div class="container fade-in" style="width: 100%; max-width: 760px;">
+        <header>
+            <h1>管理者設定</h1>
+            <p>ログイン時の管理パスワードで全操作を実行できます（緊急事態 / 活動停止措置のみ専用パスワードが必要です）。</p>
+        </header>
+
+        <div class="card">
+            <div id="alert-box" class="alert hidden"></div>
+
+            <div style="margin-bottom: 25px; padding-bottom: 20px; border-bottom: 1px solid #eaeaea;">
+                <h2 style="margin-bottom: 10px;">権限の確認</h2>
+                <div class="form-group" style="margin-bottom: 0;">
+                    <label for="admin-password">管理用パスワード（ログイン時に自動引き継ぎ・緊急措置以外の全操作で共通）</label>
+                    <input type="password" id="admin-password" placeholder="パスワードを入力">
+                </div>
+            </div>
+
+            <section style="margin-bottom: 25px; padding: 20px; border: 2px solid #ef4444; background: #fef2f2; border-radius: 12px;">
+                <h2 style="color: #ef4444; margin-bottom: 10px; display: flex; align-items: center; gap: 8px;">緊急事態 / 活動停止措置</h2>
+                <p style="font-size: 0.9rem; color: #991b1b; margin-bottom: 15px; line-height: 1.5;">
+                    部員全員の画面を「活動停止画面」に強制ロックし、本日を強制的に「休養日（完全休日）」扱いに上書きします。
+                </p>
+                <div class="form-group" style="margin-bottom: 15px;">
+                    <label for="emergency-reason" style="color: #b91c1c; font-weight: bold;">措置の理由・全体メッセージ (入力推奨)</label>
+                    <input type="text" id="emergency-reason" placeholder="例: 大雨警報発令のため、本日の部活動は中止とします。" style="width: 100%; border: 1px solid #fca5a5; padding: 10px; border-radius: 6px; font-size: 1rem;">
+                </div>
+                <div style="display: flex; gap: 10px;">
+                    <button type="button" id="btn-trigger-emergency" class="btn" style="background: #ef4444; color: white; border: none; flex: 1; font-weight: bold; padding: 12px; border-radius: 8px;">ロック / 発令する</button>
+                    <button type="button" id="btn-resolve-emergency" class="btn" style="background: white; color: #ef4444; border: 2px solid #ef4444; flex: 1; font-weight: bold; padding: 12px; border-radius: 8px;">ロックを解除</button>
+                </div>
+            </section>
+
+            <section style="margin-bottom: 25px; padding-bottom: 20px; border-bottom: 1px solid #eaeaea;">
+                <h2 style="margin-bottom: 10px;">バーコード部員証の発行</h2>
+                <p style="color: #666; margin-bottom: 15px;">全メンバーのバーコード部員証を一覧表示し、印刷することができます。</p>
+                <button type="button" onclick="window.location.href='qr-cards.html'" class="btn primary" style="background-color: #4F46E5; color: white; padding: 12px 20px; border: none; border-radius: 8px; font-weight: bold; cursor: pointer; display: inline-block;">部員証印刷ページへ</button>
+            </section>
+
+            <section style="margin-bottom: 25px; padding-bottom: 20px; border-bottom: 1px solid #eaeaea;">
+                <h2 style="margin-bottom: 10px;">部員の追加</h2>
+                <form id="add-member-form">
+                    <div class="form-group" style="display: flex; gap: 10px; flex-wrap: wrap;">
+                        <input type="text" id="new-member-name" placeholder="部員の名前" style="flex: 2; margin-bottom: 10px;" required>
+                        <select id="new-member-team" style="flex: 1; padding: 8px; border: 1px solid #ccc; border-radius: 6px; font-size: 1rem; margin-bottom: 10px;" required>
+                            <option value="共通">共通 (チームなし)</option>
+                            <option value="A">Aチーム</option>
+                            <option value="B">Bチーム</option>
+                        </select>
+                    </div>
+                    <button type="submit" class="submit-btn" style="margin-top: 5px;">追加する</button>
+                </form>
+            </section>
+
+            <section style="margin-bottom: 25px; padding-bottom: 20px; border-bottom: 1px solid #eaeaea;">
+                <h2 style="margin-bottom: 10px;">部員の削除</h2>
+                <form id="remove-member-form">
+                    <div class="form-group">
+                        <select id="remove-member-select" required>
+                            <option value="" disabled selected>名前を選択してください</option>
+                        </select>
+                        <button type="submit" class="submit-btn" style="margin-top: 15px; background-color: #ef4444;">削除する</button>
+                    </div>
+                </form>
+            </section>
+
+            <section style="margin-bottom: 25px; padding-bottom: 20px; border-bottom: 1px solid #eaeaea;">
+                <h2 style="margin-bottom: 10px;">所属チームの変更</h2>
+                <form id="change-team-form">
+                    <div class="form-group" style="display: flex; gap: 10px; flex-wrap: wrap;">
+                        <select id="change-team-member-select" style="flex: 2; padding: 8px; border: 1px solid #ccc; border-radius: 6px; font-size: 1rem;" required>
+                            <option value="" disabled selected>名前を選択してください</option>
+                        </select>
+                        <select id="change-team-new-team" style="flex: 1; padding: 8px; border: 1px solid #ccc; border-radius: 6px; font-size: 1rem;" required>
+                            <option value="共通">共通 (チームなし)</option>
+                            <option value="A">Aチーム</option>
+                            <option value="B">Bチーム</option>
+                        </select>
+                    </div>
+                    <button type="submit" class="submit-btn" style="margin-top: 15px; background-color: #10B981;">チームを変更する</button>
+                </form>
+            </section>
+
+            <section style="margin-bottom: 25px; padding-bottom: 20px; border-bottom: 1px solid #eaeaea; background-color: #F8FAFC; padding: 15px; border-radius: 8px;">
+                <h2 style="margin-bottom: 10px; color: #334155;">タスク管理権限（リーダー）の変更</h2>
+                <form id="change-task-permission-form">
+                    <p style="font-size: 0.9rem; margin-bottom: 15px; color: #475569;">部員に対し、タスクの作成・割り振りができる「リーダー権限」を付与・剥奪します。</p>
+                    <div class="form-group" style="display: flex; gap: 10px; flex-wrap: wrap;">
+                        <select id="task-permission-member-select" style="flex: 2; padding: 8px; border: 1px solid #ccc; border-radius: 6px; font-size: 1rem;" required>
+                            <option value="" disabled selected>名前を選択してください</option>
+                        </select>
+                        <select id="task-permission-action" style="flex: 1; padding: 8px; border: 1px solid #ccc; border-radius: 6px; font-size: 1rem;" required>
+                            <option value="true">権限を付与する</option>
+                            <option value="false">権限を剥奪する</option>
+                        </select>
+                    </div>
+                    <button type="submit" class="submit-btn" style="margin-top: 15px; background-color: #3b82f6;">設定を反映する</button>
+                </form>
+            </section>
+
+            <section style="margin-bottom: 25px; padding-bottom: 20px; border-bottom: 1px solid #eaeaea;">
+                <h2 style="margin-bottom: 10px;">一括ステータス変更</h2>
+                <form id="bulk-update-form">
+                    <div id="bulk-members-container" style="display: flex; flex-direction: column; gap: 10px; margin-bottom: 15px;">
+                        <!-- JavaScriptで動的に追加されます -->
+                    </div>
+                    <button type="submit" class="submit-btn">一括更新する</button>
+                </form>
+            </section>
+
+            <section style="margin-bottom: 25px; padding-bottom: 20px; border-bottom: 1px solid #eaeaea;">
+                <h2 style="margin-bottom: 10px;">例外日程（ルール変更）の設定</h2>
+                <p style="color: #666; margin-bottom: 15px;">期間とルールを選んで「追加」を押すことで、指定した期間の部活ルール（開始時間や休み）を上書きできます。1日だけ変更する場合は開始日と終了日を同じ日にしてください。</p>
+                <div class="form-group" style="display: flex; gap: 10px; margin-bottom: 15px; align-items: center; flex-wrap: wrap;">
+                    <input type="date" id="override-start-date" style="flex: 1; min-width: 130px;" required>
+                    <span style="font-weight: bold; color: #555;">〜</span>
+                    <input type="date" id="override-end-date" style="flex: 1; min-width: 130px;" required>
+                    <select id="override-type" style="padding: 8px; border: 1px solid #ccc; border-radius: 6px; font-size: 1rem;">
+                        <option value="weekday">平日扱い (16:30〜)</option>
+                        <option value="holiday">土曜扱い (9:30〜)</option>
+                        <option value="off">休み (部活なし)</option>
+                        <option value="custom">時間を指定...</option>
+                    </select>
+                    <div id="custom-time-inputs" style="display: none; align-items: center; gap: 5px;">
+                        <input type="time" id="override-start-time" value="13:00" style="padding: 8px; border: 1px solid #ccc; border-radius: 6px;">
+                        <span style="font-weight: bold; color: #555;">〜</span>
+                        <input type="time" id="override-end-time" value="17:00" style="padding: 8px; border: 1px solid #ccc; border-radius: 6px;">
+                    </div>
+                    <button type="button" id="add-override-btn" class="btn primary" style="padding: 8px 15px; border-radius: 6px; background: #4F46E5; color: white; border: none;">追加</button>
+                </div>
+                <ul id="override-dates-list" style="list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 15px;">
+                    <!-- JavaScriptで動的に追加 -->
+                </ul>
+
+                <form id="settings-form" style="text-align: right; margin-top: 20px;">
+                    <button type="submit" class="submit-btn" style="background: #1F2937;">これら2つの変更をすべて保存する</button>
+                </form>
+            </section>
+
+            <section style="margin-bottom: 25px; padding-bottom: 20px; border-bottom: 1px solid #eaeaea;">
+                <h2 style="margin-bottom: 10px;">指定期間の出席率 設定（1件）</h2>
+                <p style="color: #666; margin-bottom: 15px; font-size: 0.92rem;">活動履歴画面の左側に累計と並べて表示する任意期間（1件）を設定します。終了日を空欄にすると「開始日〜本日」までの経過で自動算出されます。</p>
+                <form id="rate-period-form">
+                    <div class="form-group" style="display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end; margin-bottom: 12px;">
+                        <div style="flex: 2; min-width: 180px;">
+                            <label for="rate-period-title">表示名称</label>
+                            <input type="text" id="rate-period-title" placeholder="例: テスト期間の出席率 / 後期からの出席率" style="width: 100%; padding: 8px; border: 1px solid #ccc; border-radius: 6px; font-size: 1rem;" required>
+                        </div>
+                        <div style="flex: 1; min-width: 135px;">
+                            <label for="rate-period-start">開始日（必須）</label>
+                            <input type="date" id="rate-period-start" style="width: 100%; padding: 8px; border: 1px solid #ccc; border-radius: 6px;" required>
+                        </div>
+                        <div style="flex: 1; min-width: 135px;">
+                            <label for="rate-period-end">終了日（任意・空欄で本日まで）</label>
+                            <input type="date" id="rate-period-end" style="width: 100%; padding: 8px; border: 1px solid #ccc; border-radius: 6px;">
+                        </div>
+                    </div>
+                    <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+                        <button type="submit" class="btn primary" style="padding: 9px 18px; border-radius: 6px; background: #4F46E5; color: white; border: none; font-weight: 600; cursor: pointer;">設定を保存する</button>
+                        <button type="button" id="rate-period-clear-btn" class="btn" style="padding: 9px 16px; border-radius: 6px; background: #FEF2F2; color: #B91C1C; border: 1px solid #FCA5A5; font-weight: 600; cursor: pointer;">設定をクリア</button>
+                    </div>
+                </form>
+                <div id="rate-period-current" style="margin-top: 12px; padding: 10px 12px; background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 8px; font-size: 0.9rem; color: #334155;">
+                    <!-- JavaScriptで現在設定を表示 -->
+                </div>
+            </section>
+
+            <section style="margin-bottom: 25px; padding-bottom: 20px; border-bottom: 1px solid #eaeaea;">
+                <h2 style="margin-bottom: 10px;">過去の出欠状況の修正・一括入力</h2>
+                <p style="color: #666; margin-bottom: 15px; font-size: 0.92rem;">打刻忘れや過去の記録整理のため、複数日・複数名分の出欠を一括で上書き登録できます（対象日の既存打刻はここで指定した内容で作り直されます）。</p>
+
+                <!-- モード切替タブ -->
+                <div id="past-mode-tabs" style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 15px; border-bottom: 2px solid #e5e7eb; padding-bottom: 10px;">
+                    <button type="button" class="past-mode-tab active" data-mode="range" style="padding: 8px 14px; border-radius: 8px; border: 1px solid #4F46E5; background: #4F46E5; color: #fff; font-weight: 600; cursor: pointer; font-size: 0.9rem;">複数人・複数日を一括入力</button>
+                    <button type="button" class="past-mode-tab" data-mode="member-days" style="padding: 8px 14px; border-radius: 8px; border: 1px solid #d1d5db; background: #f9fafb; color: #374151; font-weight: 600; cursor: pointer; font-size: 0.9rem;">部員ごとに日別入力</button>
+                    <button type="button" class="past-mode-tab" data-mode="date-members" style="padding: 8px 14px; border-radius: 8px; border: 1px solid #d1d5db; background: #f9fafb; color: #374151; font-weight: 600; cursor: pointer; font-size: 0.9rem;">日付ごとに全員入力</button>
+                </div>
+
+                <form id="override-past-form">
+                    <!-- モード1: 期間・複数人で一括入力 -->
+                    <div id="past-panel-range" class="past-mode-panel">
+                        <div class="form-group" style="margin-bottom: 15px;">
+                            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 8px;">
+                                <label style="margin-bottom: 0;">対象部員（複数選択可）</label>
+                                <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                                    <button type="button" id="past-select-all" style="padding: 4px 10px; font-size: 0.8rem; border: 1px solid #d1d5db; background: #fff; border-radius: 6px; cursor: pointer;">全員</button>
+                                    <button type="button" id="past-select-team-a" style="padding: 4px 10px; font-size: 0.8rem; border: 1px solid #d1d5db; background: #fff; border-radius: 6px; cursor: pointer;">Aチーム</button>
+                                    <button type="button" id="past-select-team-b" style="padding: 4px 10px; font-size: 0.8rem; border: 1px solid #d1d5db; background: #fff; border-radius: 6px; cursor: pointer;">Bチーム</button>
+                                    <button type="button" id="past-select-none" style="padding: 4px 10px; font-size: 0.8rem; border: 1px solid #d1d5db; background: #fff; border-radius: 6px; cursor: pointer;">解除</button>
+                                </div>
+                            </div>
+                            <div id="past-members-checkboxes" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; max-height: 190px; overflow-y: auto; padding: 10px; border: 1px solid #e5e7eb; border-radius: 8px; background: #f9fafb;">
+                                <!-- JSで生成 -->
+                            </div>
+                        </div>
+
+                        <div class="form-group" style="margin-bottom: 12px;">
+                            <label style="margin-bottom: 8px;">日付の指定方法</label>
+                            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                                <button type="button" class="past-date-method-btn active" data-date-method="calendar" style="padding: 7px 14px; border-radius: 8px; border: 1px solid #4F46E5; background: #EEF2FF; color: #312E81; font-weight: 600; cursor: pointer; font-size: 0.88rem;">カレンダーで複数日を選ぶ（飛び石OK）</button>
+                                <button type="button" class="past-date-method-btn" data-date-method="span" style="padding: 7px 14px; border-radius: 8px; border: 1px solid #d1d5db; background: #f9fafb; color: #374151; font-weight: 600; cursor: pointer; font-size: 0.88rem;">連続期間で指定（開始日〜終了日）</button>
+                            </div>
+                        </div>
+
+                        <!-- カレンダーで複数日を選ぶUI -->
+                        <div id="past-date-calendar-box" style="margin-bottom: 15px; padding: 12px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px;">
+                            <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px;">
+                                <div style="display: flex; align-items: center; gap: 6px;">
+                                    <button type="button" id="past-cal-prev" style="padding: 5px 10px; border: 1px solid #d1d5db; background: #fff; border-radius: 6px; cursor: pointer; font-size: 0.85rem;">◀ 前月</button>
+                                    <strong id="past-cal-month-label" style="min-width: 105px; text-align: center; font-size: 1rem; color: #1e293b;">2026年12月</strong>
+                                    <button type="button" id="past-cal-next" style="padding: 5px 10px; border: 1px solid #d1d5db; background: #fff; border-radius: 6px; cursor: pointer; font-size: 0.85rem;">次月 ▶</button>
+                                    <button type="button" id="past-cal-today" style="padding: 5px 10px; border: 1px solid #c7d2fe; background: #eef2ff; color: #3730a3; border-radius: 6px; cursor: pointer; font-size: 0.82rem;">今月</button>
+                                </div>
+                                <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                                    <button type="button" id="past-cal-select-month-active" style="padding: 4px 10px; border: 1px solid #a7f3d0; background: #ecfdf5; color: #047857; border-radius: 6px; cursor: pointer; font-size: 0.8rem; font-weight: 600;">この月の活動日を全選択</button>
+                                    <button type="button" id="past-cal-clear-month" style="padding: 4px 10px; border: 1px solid #d1d5db; background: #fff; color: #374151; border-radius: 6px; cursor: pointer; font-size: 0.8rem;">この月を解除</button>
+                                    <button type="button" id="past-cal-clear-all" style="padding: 4px 10px; border: 1px solid #fca5a5; background: #fef2f2; color: #b91c1c; border-radius: 6px; cursor: pointer; font-size: 0.8rem;">全解除</button>
+                                </div>
+                            </div>
+                            <div style="display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; text-align: center; font-size: 0.8rem; font-weight: 700; margin-bottom: 4px;">
+                                <div style="color: #dc2626; padding: 4px 0;">日</div>
+                                <div style="color: #374151; padding: 4px 0;">月</div>
+                                <div style="color: #374151; padding: 4px 0;">火</div>
+                                <div style="color: #374151; padding: 4px 0;">水</div>
+                                <div style="color: #374151; padding: 4px 0;">木</div>
+                                <div style="color: #374151; padding: 4px 0;">金</div>
+                                <div style="color: #2563eb; padding: 4px 0;">土</div>
+                            </div>
+                            <div id="past-cal-grid" style="display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px;">
+                                <!-- JSで生成 -->
+                            </div>
+                            <div style="margin-top: 10px; font-size: 0.78rem; color: #64748b;">
+                                ※ 日付をクリックして複数選択できます（別の月に切り替えても選択は保持されます）。
+                            </div>
+                            <div id="past-cal-selected-wrap" style="margin-top: 8px; display: none;">
+                                <div style="font-size: 0.82rem; font-weight: 600; color: #312e81; margin-bottom: 4px;">選択中の日付:</div>
+                                <div id="past-cal-selected-chips" style="display: flex; flex-wrap: wrap; gap: 6px; max-height: 110px; overflow-y: auto;"></div>
+                            </div>
+                        </div>
+
+                        <!-- 連続期間で指定するUI -->
+                        <div id="past-date-span-box" style="display: none;">
+                            <div class="form-group" style="margin-bottom: 15px;">
+                                <label>対象期間（1日のみの場合は同じ日付を指定）</label>
+                                <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
+                                    <input type="date" id="past-start-date" style="flex: 1; min-width: 140px; padding: 8px; border: 1px solid #ccc; border-radius: 6px;">
+                                    <span style="font-weight: bold; color: #555;">〜</span>
+                                    <input type="date" id="past-end-date" style="flex: 1; min-width: 140px; padding: 8px; border: 1px solid #ccc; border-radius: 6px;">
+                                </div>
+                            </div>
+
+                            <div class="form-group" style="margin-bottom: 15px; padding: 12px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px;">
+                                <label style="display: flex; align-items: center; gap: 8px; cursor: pointer; margin-bottom: 10px;">
+                                    <input type="checkbox" id="past-skip-off-days" checked style="width: auto;">
+                                    <span>休養日（休日設定・休み登録日）を自動除外する</span>
+                                </label>
+                                <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: center; font-size: 0.9rem;">
+                                    <span style="font-weight: 600; color: #475569;">対象曜日:</span>
+                                    <label style="display: inline-flex; align-items: center; gap: 4px; margin: 0; font-weight: normal; cursor: pointer;"><input type="checkbox" class="past-weekday-cb" value="1" checked style="width: auto;">月</label>
+                                    <label style="display: inline-flex; align-items: center; gap: 4px; margin: 0; font-weight: normal; cursor: pointer;"><input type="checkbox" class="past-weekday-cb" value="2" checked style="width: auto;">火</label>
+                                    <label style="display: inline-flex; align-items: center; gap: 4px; margin: 0; font-weight: normal; cursor: pointer;"><input type="checkbox" class="past-weekday-cb" value="3" checked style="width: auto;">水</label>
+                                    <label style="display: inline-flex; align-items: center; gap: 4px; margin: 0; font-weight: normal; cursor: pointer;"><input type="checkbox" class="past-weekday-cb" value="4" checked style="width: auto;">木</label>
+                                    <label style="display: inline-flex; align-items: center; gap: 4px; margin: 0; font-weight: normal; cursor: pointer;"><input type="checkbox" class="past-weekday-cb" value="5" checked style="width: auto;">金</label>
+                                    <label style="display: inline-flex; align-items: center; gap: 4px; margin: 0; font-weight: normal; cursor: pointer;"><input type="checkbox" class="past-weekday-cb" value="6" checked style="width: auto;">土</label>
+                                    <label style="display: inline-flex; align-items: center; gap: 4px; margin: 0; font-weight: normal; cursor: pointer;"><input type="checkbox" class="past-weekday-cb" value="0" style="width: auto;">日</label>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="form-group" style="display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 12px;">
+                            <div style="flex: 1; min-width: 180px;">
+                                <label for="past-status-select">登録するステータス</label>
+                                <select id="past-status-select" style="padding: 8px; border: 1px solid #ccc; border-radius: 6px; font-size: 1rem;">
+                                    <option value="出席">出席</option>
+                                    <option value="欠席">欠席</option>
+                                    <option value="遅刻">遅刻</option>
+                                    <option value="消去">記録を消去 (連絡無しへ)</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <div id="past-time-container" style="margin-bottom: 15px; padding: 12px; background: #f9fafb; border-radius: 8px; border: 1px solid #e5e7eb;">
+                            <label style="display: flex; align-items: center; gap: 8px; cursor: pointer; margin-bottom: 10px;">
+                                <input type="checkbox" id="past-use-rule-time" checked style="width: auto;">
+                                <span>各日の規定時間（平日 16:30〜 / 土曜 09:30〜 / 時間指定日）を自動適用</span>
+                            </label>
+                            <div id="past-manual-time-inputs" style="display: none; align-items: center; gap: 10px; flex-wrap: wrap;">
+                                <label style="font-weight: bold; color: #555; margin: 0;">到着時刻:</label>
+                                <input type="time" id="past-start-time" value="16:30" style="padding: 8px; border: 1px solid #ccc; border-radius: 6px;">
+                                <label style="font-weight: bold; color: #555; margin: 0;">〜 退席時刻:</label>
+                                <input type="time" id="past-end-time" value="18:30" style="padding: 8px; border: 1px solid #ccc; border-radius: 6px;">
+                            </div>
+                        </div>
+
+                        <div id="past-range-preview" style="margin-bottom: 15px; padding: 10px 14px; background: #EEF2FF; color: #3730A3; border-radius: 8px; font-size: 0.9rem; font-weight: 600;">
+                            対象: 0名 × 0日 = 計0件
+                        </div>
+                    </div>
+
+                    <!-- モード2: 部員ごとに日別まとめて入力 -->
+                    <div id="past-panel-member-days" class="past-mode-panel" style="display: none;">
+                        <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end; margin-bottom: 12px;">
+                            <div style="flex: 2; min-width: 160px;">
+                                <label for="past-member-select">対象部員</label>
+                                <select id="past-member-select" style="padding: 8px; border: 1px solid #ccc; border-radius: 6px; font-size: 1rem;">
+                                    <option value="" disabled selected>名前を選択</option>
+                                </select>
+                            </div>
+                            <div style="flex: 1; min-width: 135px;">
+                                <label for="past-md-start-date">開始日</label>
+                                <input type="date" id="past-md-start-date" style="width: 100%; padding: 8px; border: 1px solid #ccc; border-radius: 6px;">
+                            </div>
+                            <div style="flex: 1; min-width: 135px;">
+                                <label for="past-md-end-date">終了日</label>
+                                <input type="date" id="past-md-end-date" style="width: 100%; padding: 8px; border: 1px solid #ccc; border-radius: 6px;">
+                            </div>
+                            <button type="button" id="past-md-load-btn" style="padding: 9px 14px; background: #4F46E5; color: #fff; border: none; border-radius: 6px; font-weight: 600; cursor: pointer;">入力表を表示</button>
+                        </div>
+                        <div id="past-md-toolbar" style="display: none; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; align-items: center;">
+                            <button type="button" id="past-md-fill-attend" style="padding: 5px 10px; font-size: 0.85rem; background: #ECFDF5; color: #047857; border: 1px solid #A7F3D0; border-radius: 6px; cursor: pointer;">活動日をすべて「出席」にセット</button>
+                            <button type="button" id="past-md-reset-rows" style="padding: 5px 10px; font-size: 0.85rem; background: #F3F4F6; color: #374151; border: 1px solid #D1D5DB; border-radius: 6px; cursor: pointer;">すべて「変更なし」に戻す</button>
+                            <span id="past-md-auth-note" style="font-size: 0.8rem; color: #6B7280;"></span>
+                        </div>
+                        <div id="past-md-rows" style="max-height: 340px; overflow-y: auto; border: 1px solid #e5e7eb; border-radius: 8px; margin-bottom: 15px; display: none;">
+                            <!-- JSで生成 -->
+                        </div>
+                    </div>
+
+                    <!-- モード3: 日付ごとに全員まとめて入力 -->
+                    <div id="past-panel-date-members" class="past-mode-panel" style="display: none;">
+                        <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end; margin-bottom: 12px;">
+                            <div style="flex: 1; min-width: 180px;">
+                                <label for="past-dm-target-date">対象日</label>
+                                <input type="date" id="past-dm-target-date" style="width: 100%; padding: 8px; border: 1px solid #ccc; border-radius: 6px;">
+                            </div>
+                            <button type="button" id="past-dm-load-btn" style="padding: 9px 14px; background: #4F46E5; color: #fff; border: none; border-radius: 6px; font-weight: 600; cursor: pointer;">全員の入力表を表示</button>
+                        </div>
+                        <div id="past-dm-toolbar" style="display: none; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; align-items: center;">
+                            <button type="button" id="past-dm-fill-attend" style="padding: 5px 10px; font-size: 0.85rem; background: #ECFDF5; color: #047857; border: 1px solid #A7F3D0; border-radius: 6px; cursor: pointer;">全員を「出席」にセット</button>
+                            <button type="button" id="past-dm-reset-rows" style="padding: 5px 10px; font-size: 0.85rem; background: #F3F4F6; color: #374151; border: 1px solid #D1D5DB; border-radius: 6px; cursor: pointer;">すべて「変更なし」に戻す</button>
+                            <span id="past-dm-auth-note" style="font-size: 0.8rem; color: #6B7280;"></span>
+                        </div>
+                        <div id="past-dm-rows" style="max-height: 340px; overflow-y: auto; border: 1px solid #e5e7eb; border-radius: 8px; margin-bottom: 15px; display: none;">
+                            <!-- JSで生成 -->
+                        </div>
+                    </div>
+
+                    <button type="submit" id="past-submit-btn" class="submit-btn" style="background: #2563EB;">まとめて上書き登録する</button>
+                </form>
+            </section>
+
+            <section style="margin-bottom: 25px; padding-bottom: 20px; border-bottom: 1px solid #eaeaea; background-color: #FEF2F2; padding: 20px; border-radius: 12px;">
+                <h2 style="color: #DC2626; margin-bottom: 10px;">危険な操作（データ初期化）</h2>
+                <p style="color: #7F1D1D; margin-bottom: 15px;">全メンバーの現在の出欠状況と、過去のすべての活動履歴（カレンダー）を完全に消去し、初期状態に戻します。この操作は取り消せません。</p>
+                <button type="button" id="clear-history-btn" style="background: #DC2626; color: white; border: none; padding: 10px 20px; border-radius: 8px; font-weight: bold; cursor: pointer;">全活動記録を完全に消去する</button>
+            </section>
+        </div>
+
+        </div>
+    </div>
+    
+    <script src="admin.js?v=2.2"></script>
+</body>
+</html>

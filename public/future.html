@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>事前連絡一覧 - 部活動統合管理システム</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="style.css?v=1.6">
+    <script src="/socket.io/socket.io.js"></script>
+    <script src="emergency.js?v=1.0"></script>
+    <link rel="manifest" href="/manifest.json">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="事前連絡">
+    <link rel="apple-touch-icon" href="/icon.svg">
+</head>
+<body class="schedule-page">
+    <!-- グローバルナビゲーション -->
+    <input type="checkbox" id="nav-toggle" class="nav-toggle">
+    <label for="nav-toggle" class="nav-hamburger">
+        <span class="bar"></span><span class="bar"></span><span class="bar"></span>
+    </label>
+    <div class="nav-overlay" onclick="document.getElementById('nav-toggle').checked = false;"></div>
+    <nav class="nav-sidebar">
+        <div class="nav-header">一般メニュー</div>
+        <ul class="nav-links">
+            <li><a href="input.html">出席入力</a></li>
+            <li><a href="qr-scanner.html">バーコード入力</a></li>
+            <li><a href="future.html">事前連絡一覧</a></li>
+            <li><a href="board.html">状況一覧</a></li>
+            <li><a href="index.html">ログイン画面に戻る</a></li>
+        </ul>
+    </nav>
+    <div class="container fade-in" style="max-width: 1000px; width: 95%; margin: 0 auto; padding-top: 20px;">
+        <header style="text-align: center;">
+            <h1>事前連絡一覧（本日以降）</h1>
+            <p style="color: #666; font-size: 0.9rem;">本日以降に事前の欠席・遅刻が登録されている予定の一覧です。当日分も含め、ここから変更・削除が行えます。</p>
+        </header>
+
+        <div class="card" style="padding: 20px; margin-bottom: 20px; background-color: #f8fafc; border: 1px solid #e2e8f0;">
+            <div id="future-alert" class="alert hidden" style="margin-bottom: 15px;"></div>
+
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 15px;">
+                <div style="display: flex; align-items: center; gap: 8px; flex: 1; min-width: 220px;">
+                    <label for="future-member-filter" style="margin: 0; white-space: nowrap;">絞り込み:</label>
+                    <select id="future-member-filter" style="padding: 8px 12px; border: 1px solid #cbd5e1; border-radius: 8px; background: #fff; font-size: 0.95rem;">
+                        <option value="ALL">全員表示</option>
+                    </select>
+                </div>
+                <a href="input.html" style="display: inline-block; padding: 8px 14px; background: #4F46E5; color: #fff; text-decoration: none; border-radius: 8px; font-weight: 600; font-size: 0.9rem;">+ 新しく予定を登録</a>
+            </div>
+
+            <div id="future-loading" style="text-align: center; padding: 20px; color: #64748b;">読み込み中...</div>
+            <div id="future-container" style="display: none; flex-direction: column; gap: 20px;">
+                <!-- JavaScriptでここに日付ごとにグループ化されたカードを生成します -->
+            </div>
+            <div class="no-data-msg hidden" id="no-future-data" style="text-align: center; padding: 40px 20px; background: #fff; border-radius: 12px; color: #64748b;">
+                翌日以降の事前連絡（欠席・遅刻予定）はありません。
+            </div>
+        </div>
+    </div>
+
+    <!-- Future List Script -->
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            const isEmbed = (window.self !== window.top) || new URLSearchParams(window.location.search).has('embed');
+            if (isEmbed && document.body) {
+                document.body.classList.add('in-iframe');
+            }
+
+            const socket = io();
+            const loading = document.getElementById('future-loading');
+            const container = document.getElementById('future-container');
+            const noData = document.getElementById('no-future-data');
+            const alertBox = document.getElementById('future-alert');
+            const memberFilter = document.getElementById('future-member-filter');
+            let cachedLogs = [];
+            let alertTimer = null;
+
+            socket.on('forceReload', () => {
+                window.location.reload();
+            });
+
+            function showAlert(title, message, type) {
+                alertBox.textContent = `[${title}] ${message}`;
+                alertBox.className = `alert ${type}`;
+                alertBox.classList.remove('hidden');
+                clearTimeout(alertTimer);
+                alertTimer = setTimeout(() => {
+                    alertBox.classList.add('hidden');
+                }, 4000);
+            }
+
+            function getTodayAndTomorrowJst() {
+                const nowJstStr = new Date().toLocaleString('en-US', { timeZone: 'Asia/Tokyo' });
+                const nowJst = new Date(nowJstStr);
+                const todayStr = `${nowJst.getFullYear()}-${String(nowJst.getMonth() + 1).padStart(2, '0')}-${String(nowJst.getDate()).padStart(2, '0')}`;
+                const tomorrow = new Date(nowJst);
+                tomorrow.setDate(tomorrow.getDate() + 1);
+                const tomorrowStr = `${tomorrow.getFullYear()}-${String(tomorrow.getMonth() + 1).padStart(2, '0')}-${String(tomorrow.getDate()).padStart(2, '0')}`;
+                return { todayStr, tomorrowStr };
+            }
+
+            function getJstYmd(isoStr) {
+                const logTime = new Date(isoStr);
+                const logJstStr = logTime.toLocaleString('en-US', { timeZone: 'Asia/Tokyo' });
+                const logJst = new Date(logJstStr);
+                return `${logJst.getFullYear()}-${String(logJst.getMonth() + 1).padStart(2, '0')}-${String(logJst.getDate()).padStart(2, '0')}`;
+            }
+
+            function renderFutureList(logs) {
+                loading.style.display = 'none';
+                const { todayStr, tomorrowStr } = getTodayAndTomorrowJst();
+                const selectedMemberId = memberFilter.value;
+
+                const futureLogs = (logs || []).filter(log => {
+                    if (log.status !== '欠席' && log.status !== '遅刻') return false;
+                    if (selectedMemberId !== 'ALL' && String(log.memberId) !== selectedMemberId) return false;
+                    return getJstYmd(log.timestamp) >= todayStr;
+                });
+
+                container.innerHTML = '';
+
+                if (futureLogs.length === 0) {
+                    container.style.display = 'none';
+                    noData.textContent = selectedMemberId === 'ALL'
+                        ? '本日以降の事前連絡（欠席・遅刻予定）はありません。'
+                        : '選択した部員の本日の欠席・遅刻および翌日以降の事前連絡はありません。';
+                    noData.classList.remove('hidden');
+                    return;
+                }
+
+                noData.classList.add('hidden');
+                container.style.display = 'flex';
+
+                // 日付ごとにグループ化（同日・同一部員の重複があれば最新1件を表示）
+                const groupedByDate = {};
+                futureLogs.forEach(log => {
+                    const logYmd = getJstYmd(log.timestamp);
+                    if (!groupedByDate[logYmd]) groupedByDate[logYmd] = new Map();
+                    groupedByDate[logYmd].set(log.memberId, log);
+                });
+
+                const dayStrs = ['日', '月', '火', '水', '木', '金', '土'];
+
+                Object.keys(groupedByDate).sort().forEach(date => {
+                    const dayLogs = Array.from(groupedByDate[date].values());
+
+                    const dateBlock = document.createElement('div');
+                    dateBlock.style.cssText = 'background: #fff; border-radius: 12px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); overflow: hidden;';
+
+                    const dateHeader = document.createElement('div');
+                    dateHeader.style.cssText = 'background: #4F46E5; color: #fff; padding: 10px 15px; font-weight: bold; font-size: 1.05rem;';
+                    const dParts = date.split('-');
+                    const dow = new Date(`${date}T12:00:00Z`).getUTCDay();
+                    const todaySuffix = (date === todayStr) ? ' 【本日】' : '';
+                    dateHeader.textContent = `${parseInt(dParts[1], 10)}月${parseInt(dParts[2], 10)}日 (${dayStrs[dow]})${todaySuffix}`;
+                    dateBlock.appendChild(dateHeader);
+
+                    const ul = document.createElement('ul');
+                    ul.style.cssText = 'list-style: none; padding: 0; margin: 0;';
+
+                    dayLogs.forEach((log, index) => {
+                        const li = document.createElement('li');
+                        li.style.cssText = 'padding: 12px 15px; border-bottom: 1px solid #f1f5f9;';
+                        if (index === dayLogs.length - 1) li.style.borderBottom = 'none';
+
+                        const viewRow = document.createElement('div');
+                        viewRow.style.cssText = 'display: flex; align-items: center; gap: 12px; flex-wrap: wrap;';
+
+                        const statusBadge = document.createElement('span');
+                        statusBadge.style.cssText = 'padding: 4px 10px; border-radius: 20px; font-size: 0.85rem; font-weight: bold; white-space: nowrap;';
+                        if (log.status === '欠席') {
+                            statusBadge.style.background = '#FEE2E2';
+                            statusBadge.style.color = '#B91C1C';
+                            statusBadge.textContent = '事前欠席';
+                        } else {
+                            statusBadge.style.background = '#FEF3C7';
+                            statusBadge.style.color = '#D97706';
+                            statusBadge.textContent = '事前遅刻';
+                        }
+
+                        const nameSpan = document.createElement('span');
+                        nameSpan.style.cssText = 'font-weight: bold; font-size: 1rem; min-width: 110px;';
+                        nameSpan.textContent = log.name;
+
+                        const reasonSpan = document.createElement('span');
+                        reasonSpan.style.cssText = 'color: #64748b; font-size: 0.9rem; flex: 1; min-width: 140px; word-break: break-word;';
+                        reasonSpan.textContent = log.reason || '';
+
+                        const actionWrap = document.createElement('div');
+                        actionWrap.style.cssText = 'display: flex; gap: 6px; flex-shrink: 0;';
+
+                        const editBtn = document.createElement('button');
+                        editBtn.type = 'button';
+                        editBtn.textContent = '変更';
+                        editBtn.style.cssText = 'padding: 5px 12px; border-radius: 6px; border: 1px solid #C7D2FE; background: #EEF2FF; color: #3730A3; font-weight: 600; font-size: 0.85rem; cursor: pointer;';
+
+                        const deleteBtn = document.createElement('button');
+                        deleteBtn.type = 'button';
+                        deleteBtn.textContent = '削除';
+                        deleteBtn.style.cssText = 'padding: 5px 12px; border-radius: 6px; border: 1px solid #FECACA; background: #FEF2F2; color: #B91C1C; font-weight: 600; font-size: 0.85rem; cursor: pointer;';
+
+                        actionWrap.appendChild(editBtn);
+                        actionWrap.appendChild(deleteBtn);
+
+                        viewRow.appendChild(statusBadge);
+                        viewRow.appendChild(nameSpan);
+                        viewRow.appendChild(reasonSpan);
+                        viewRow.appendChild(actionWrap);
+                        li.appendChild(viewRow);
+
+                        // インライン編集フォーム
+                        const editForm = document.createElement('form');
+                        editForm.style.cssText = 'display: none; margin-top: 10px; padding: 12px; background: #F8FAFC; border: 1px solid #CBD5E1; border-radius: 8px; gap: 8px; flex-wrap: wrap; align-items: flex-end;';
+
+                        const typeWrap = document.createElement('div');
+                        typeWrap.style.cssText = 'flex: 1; min-width: 120px;';
+                        const typeLabel = document.createElement('label');
+                        typeLabel.style.cssText = 'font-size: 0.78rem; margin-bottom: 4px;';
+                        typeLabel.textContent = '種別';
+                        const typeSel = document.createElement('select');
+                        typeSel.style.cssText = 'width: 100%; padding: 7px 8px; border: 1px solid #CBD5E1; border-radius: 6px; font-size: 0.9rem; background: #fff;';
+                        const optAbs = document.createElement('option');
+                        optAbs.value = '欠席';
+                        optAbs.textContent = '事前欠席';
+                        const optLate = document.createElement('option');
+                        optLate.value = '遅刻';
+                        optLate.textContent = '事前遅刻';
+                        typeSel.appendChild(optAbs);
+                        typeSel.appendChild(optLate);
+                        typeSel.value = log.status;
+                        typeWrap.appendChild(typeLabel);
+                        typeWrap.appendChild(typeSel);
+
+                        const dateWrap = document.createElement('div');
+                        dateWrap.style.cssText = 'flex: 1; min-width: 135px;';
+                        const dateLabel = document.createElement('label');
+                        dateLabel.style.cssText = 'font-size: 0.78rem; margin-bottom: 4px;';
+                        dateLabel.textContent = '対象日（本日以降）';
+                        const dateInput = document.createElement('input');
+                        dateInput.type = 'date';
+                        dateInput.min = todayStr;
+                        dateInput.value = date;
+                        dateInput.required = true;
+                        dateInput.style.cssText = 'width: 100%; padding: 6px 8px; border: 1px solid #CBD5E1; border-radius: 6px; font-size: 0.9rem; background: #fff;';
+                        dateWrap.appendChild(dateLabel);
+                        dateWrap.appendChild(dateInput);
+
+                        const reasonWrap = document.createElement('div');
+                        reasonWrap.style.cssText = 'flex: 2; min-width: 180px;';
+                        const reasonLabel = document.createElement('label');
+                        reasonLabel.style.cssText = 'font-size: 0.78rem; margin-bottom: 4px;';
+                        reasonLabel.textContent = '理由・詳細';
+                        const reasonInput = document.createElement('input');
+                        reasonInput.type = 'text';
+                        reasonInput.value = log.reason || '';
+                        reasonInput.required = true;
+                        reasonInput.placeholder = '理由を入力';
+                        reasonInput.style.cssText = 'width: 100%; padding: 7px 8px; border: 1px solid #CBD5E1; border-radius: 6px; font-size: 0.9rem; background: #fff;';
+                        reasonWrap.appendChild(reasonLabel);
+                        reasonWrap.appendChild(reasonInput);
+
+                        const btnGroup = document.createElement('div');
+                        btnGroup.style.cssText = 'display: flex; gap: 6px;';
+                        const saveBtn = document.createElement('button');
+                        saveBtn.type = 'submit';
+                        saveBtn.textContent = '保存';
+                        saveBtn.style.cssText = 'padding: 7px 14px; border: none; border-radius: 6px; background: #4F46E5; color: #fff; font-weight: 600; font-size: 0.85rem; cursor: pointer;';
+                        const cancelBtn = document.createElement('button');
+                        cancelBtn.type = 'button';
+                        cancelBtn.textContent = 'キャンセル';
+                        cancelBtn.style.cssText = 'padding: 7px 12px; border: 1px solid #CBD5E1; border-radius: 6px; background: #fff; color: #475569; font-size: 0.85rem; cursor: pointer;';
+                        btnGroup.appendChild(saveBtn);
+                        btnGroup.appendChild(cancelBtn);
+
+                        editForm.appendChild(typeWrap);
+                        editForm.appendChild(dateWrap);
+                        editForm.appendChild(reasonWrap);
+                        editForm.appendChild(btnGroup);
+                        li.appendChild(editForm);
+
+                        editBtn.addEventListener('click', () => {
+                            const isOpen = editForm.style.display === 'flex';
+                            editForm.style.display = isOpen ? 'none' : 'flex';
+                        });
+
+                        cancelBtn.addEventListener('click', () => {
+                            typeSel.value = log.status;
+                            dateInput.value = date;
+                            reasonInput.value = log.reason || '';
+                            editForm.style.display = 'none';
+                        });
+
+                        editForm.addEventListener('submit', (e) => {
+                            e.preventDefault();
+                            socket.emit('updateFutureEvent', {
+                                memberId: log.memberId,
+                                originalDate: date,
+                                newDate: dateInput.value,
+                                newStatus: typeSel.value,
+                                newReason: reasonInput.value
+                            }, (res) => {
+                                if (res && res.success) {
+                                    showAlert('成功', `${log.name}さんの事前連絡を更新しました。`, 'success');
+                                } else {
+                                    showAlert('エラー', (res && res.message) || '更新に失敗しました。', 'error');
+                                }
+                            });
+                        });
+
+                        deleteBtn.addEventListener('click', () => {
+                            if (!confirm(`${parseInt(dParts[1], 10)}月${parseInt(dParts[2], 10)}日の ${log.name} さんの事前連絡を削除しますか？`)) {
+                                return;
+                            }
+                            socket.emit('deleteFutureEvent', {
+                                memberId: log.memberId,
+                                targetDate: date
+                            }, (res) => {
+                                if (res && res.success) {
+                                    showAlert('成功', `${log.name}さんの事前連絡を削除しました。`, 'success');
+                                } else {
+                                    showAlert('エラー', (res && res.message) || '削除に失敗しました。', 'error');
+                                }
+                            });
+                        });
+
+                        ul.appendChild(li);
+                    });
+
+                    dateBlock.appendChild(ul);
+                    container.appendChild(dateBlock);
+                });
+            }
+
+            fetch('/api/members')
+                .then(r => r.json())
+                .then(members => {
+                    members.forEach(m => {
+                        const opt = document.createElement('option');
+                        opt.value = String(m.id);
+                        opt.textContent = m.name;
+                        memberFilter.appendChild(opt);
+                    });
+                })
+                .catch(() => {});
+
+            memberFilter.addEventListener('change', () => {
+                renderFutureList(cachedLogs);
+            });
+
+            function loadFutureLogs() {
+                socket.emit('getHistory', { adminPassword: '51068010A' }, (res) => {
+                    if (!res || !res.success) {
+                        loading.style.display = 'none';
+                        noData.textContent = 'データの取得に失敗しました。';
+                        noData.classList.remove('hidden');
+                        return;
+                    }
+                    cachedLogs = res.logs || [];
+                    renderFutureList(cachedLogs);
+                });
+            }
+
+            loadFutureLogs();
+            socket.on('historyUpdated', (updatedLogs) => {
+                cachedLogs = updatedLogs || [];
+                renderFutureList(cachedLogs);
+            });
+        });
+    </script>
+</body>
+</html>
