@@ -1,0 +1,416 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>バーコードスキャナー - 部活動統合管理システム</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="style.css">
+    <script src="/socket.io/socket.io.js"></script>
+    <script src="emergency.js?v=1.0"></script>
+    <style>
+        .scanner-container {
+            max-width: 600px;
+            margin: 0 auto;
+            background: white;
+            border-radius: 12px;
+            padding: 30px;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+            text-align: center;
+        }
+        #scan-input {
+            width: 100%;
+            padding: 15px;
+            font-size: 1.2rem;
+            border: 2px solid #4F46E5;
+            border-radius: 8px;
+            margin-bottom: 20px;
+            text-align: center;
+            outline: none;
+        }
+        #scan-input:focus {
+            box-shadow: 0 0 0 4px rgba(79, 70, 229, 0.2);
+        }
+        .instructions {
+            color: #6B7280;
+            margin-bottom: 20px;
+            line-height: 1.5;
+        }
+        #scan-result {
+            margin-top: 20px;
+            padding: 20px;
+            border-radius: 8px;
+            text-align: center;
+            font-weight: bold;
+            font-size: 1.5rem;
+            white-space: pre-line;
+            display: none;
+            animation: fadeIn 0.3s ease;
+        }
+        #scan-rate-box {
+            margin-top: 12px;
+            display: none;
+            text-align: left;
+            animation: fadeIn 0.3s ease;
+        }
+        .rate-card {
+            background: #F8FAFC;
+            border: 1px solid #E2E8F0;
+            border-radius: 8px;
+            padding: 12px 14px;
+            margin-bottom: 8px;
+        }
+        .rate-card.custom {
+            background: #EEF2FF;
+            border-color: #C7D2FE;
+        }
+        .rate-card-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: baseline;
+            gap: 8px;
+            margin-bottom: 3px;
+        }
+        .rate-card-title {
+            font-size: 0.9rem;
+            font-weight: 700;
+            color: #1E293B;
+        }
+        .rate-card.custom .rate-card-title {
+            color: #312E81;
+        }
+        .rate-card-value {
+            font-size: 1.35rem;
+            font-weight: 800;
+            color: #4F46E5;
+            white-space: nowrap;
+        }
+        .rate-card-meta {
+            font-size: 0.78rem;
+            color: #64748B;
+            line-height: 1.4;
+        }
+        .rate-card.custom .rate-card-meta {
+            color: #4338CA;
+        }
+        .success {
+            background-color: #D1FAE5;
+            color: #065F46;
+            border: 1px solid #34D399;
+        }
+        .error {
+            background-color: #FEE2E2;
+            color: #991B1B;
+            border: 1px solid #F87171;
+        }
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(-10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+    </style>
+</head>
+<body class="input-page">
+    <!-- グローバルナビゲーション -->
+    <input type="checkbox" id="nav-toggle" class="nav-toggle">
+    <label for="nav-toggle" class="nav-hamburger">
+        <span class="bar"></span><span class="bar"></span><span class="bar"></span>
+    </label>
+    <div class="nav-overlay" onclick="document.getElementById('nav-toggle').checked = false;"></div>
+    <nav class="nav-sidebar">
+        <div class="nav-header">一般メニュー</div>
+        <ul class="nav-links">
+            <li><a href="input.html">出席入力</a></li>
+            <li><a href="qr-scanner.html">バーコード入力</a></li>
+            <li><a href="future.html">事前連絡一覧</a></li>
+            <li><a href="board.html">状況一覧</a></li>
+            <li><a href="index.html">ログイン画面に戻る</a></li>
+        </ul>
+    </nav>
+
+    <div class="container fade-in">
+        <header>
+            <h1>バーコード読取（専用リーダー用）</h1>
+            <p>USBなどのバーコードリーダーで部員証をスキャンしてください。</p>
+        </header>
+
+        <div class="scanner-container">
+            <div class="instructions">
+                <strong>💡 使い方</strong><br>
+                下の入力欄が選択された（青枠がついた）状態で、リーダーでバーコードを読み取ってください。<br>
+                読み取り後、自動で出欠が記録されます。
+            </div>
+            
+            <form id="scan-form">
+                <input type="text" id="scan-input" placeholder="スキャン待機中..." autocomplete="off" autocapitalize="off" spellcheck="false" style="ime-mode: disabled;" autofocus>
+            </form>
+            
+            <div id="scan-result"></div>
+            <div id="scan-rate-box"></div>
+
+            <div style="margin-top: 25px; padding-top: 20px; border-top: 1px dashed #E5E7EB;">
+                <p style="font-size: 0.9rem; color: #6B7280; margin-bottom: 10px;">バーコードが読み取れない場合（手動切替）</p>
+                <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+                    <select id="manual-member-select" style="flex: 2; min-width: 160px; padding: 10px; border: 1px solid #D1D5DB; border-radius: 8px; font-size: 1rem;">
+                        <option value="" disabled selected>部員を選択...</option>
+                    </select>
+                    <button type="button" id="manual-scan-btn" style="flex: 1; min-width: 120px; padding: 10px 16px; background: #4F46E5; color: white; border: none; border-radius: 8px; font-weight: bold; cursor: pointer;">出席/退席を記録</button>
+                </div>
+            </div>
+        </div>
+        
+        <div style="text-align: center; margin-top: 20px;">
+            <a href="index.html" style="color: white; text-decoration: none; background: rgba(255,255,255,0.2); padding: 10px 20px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.4);">ホームに戻る</a>
+        </div>
+    </div>
+
+    <script>
+        const socket = io();
+        let scanTimeout;
+        let typingTimer;
+        const inputField = document.getElementById('scan-input');
+        
+        // 常にフォーカスを保つ
+        document.addEventListener('click', (e) => {
+            if(e.target.tagName !== 'INPUT' && e.target.tagName !== 'BUTTON' && e.target.tagName !== 'A' && e.target.tagName !== 'SELECT' && e.target.tagName !== 'OPTION') {
+                inputField.focus();
+            }
+        });
+
+        // 手動打刻用の部員リスト読み込み
+        const manualSelect = document.getElementById('manual-member-select');
+        const manualBtn = document.getElementById('manual-scan-btn');
+
+        function loadManualMembers() {
+            fetch('/api/members')
+                .then(res => res.json())
+                .then(members => {
+                    manualSelect.innerHTML = '<option value="" disabled selected>部員を選択...</option>';
+                    members.forEach(m => {
+                        const opt = document.createElement('option');
+                        opt.value = m.id;
+                        opt.textContent = `${m.name} (ID:${m.id})`;
+                        manualSelect.appendChild(opt);
+                    });
+                })
+                .catch(err => console.error('Failed to load members:', err));
+        }
+        loadManualMembers();
+        socket.on('memberListUpdated', loadManualMembers);
+
+        function submitScan(userId) {
+            if (!socket.connected) {
+                showResult('サーバーに接続されていません。少し待つか再読み込みしてください。', false);
+                return;
+            }
+            socket.emit('scanQR', { id: userId }, (response) => {
+                if (response && response.success) {
+                    const statusColor = response.member.status === '出席' ? '🟢' : '🔴';
+                    showResult(`${response.member.name}さん\n${statusColor} ${response.member.status} として記録しました！`, true, response.attendanceRates);
+                } else {
+                    showResult(`エラー: ${response ? response.message : '応答がありません'}`, false, null);
+                }
+            });
+        }
+
+        manualBtn.addEventListener('click', () => {
+            const selectedId = manualSelect.value;
+            if (!selectedId) {
+                showResult('部員を選択してください。', false);
+                return;
+            }
+            submitScan(selectedId);
+            manualSelect.value = '';
+            inputField.focus();
+        });
+
+        // 音を鳴らす関数 (スキャン成功/失敗のフィードバック)
+        function playSound(type) {
+            try {
+                const AudioContext = window.AudioContext || window.webkitAudioContext;
+                if (!AudioContext) return;
+                const ctx = new AudioContext();
+                const osc = ctx.createOscillator();
+                const gainNode = ctx.createGain();
+                
+                osc.connect(gainNode);
+                gainNode.connect(ctx.destination);
+                
+                if (type === 'success') {
+                    osc.type = 'sine';
+                    osc.frequency.setValueAtTime(880, ctx.currentTime);
+                    osc.frequency.setValueAtTime(1760, ctx.currentTime + 0.1);
+                    gainNode.gain.setValueAtTime(0.1, ctx.currentTime);
+                    gainNode.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.2);
+                    osc.start();
+                    osc.stop(ctx.currentTime + 0.2);
+                } else {
+                    osc.type = 'square';
+                    osc.frequency.setValueAtTime(220, ctx.currentTime);
+                    gainNode.gain.setValueAtTime(0.1, ctx.currentTime);
+                    gainNode.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.3);
+                    osc.start();
+                    osc.stop(ctx.currentTime + 0.3);
+                }
+            } catch(e) {
+                console.error('Audio play failed', e);
+            }
+        }
+
+        function createRateCard(title, periodText, rateVal, detailText, isCustom) {
+            const card = document.createElement('div');
+            card.className = isCustom ? 'rate-card custom' : 'rate-card';
+
+            const header = document.createElement('div');
+            header.className = 'rate-card-header';
+
+            const titleSpan = document.createElement('span');
+            titleSpan.className = 'rate-card-title';
+            titleSpan.textContent = title;
+
+            const valueStrong = document.createElement('strong');
+            valueStrong.className = 'rate-card-value';
+            valueStrong.textContent = (rateVal !== null && rateVal !== undefined) ? `${rateVal.toFixed(1)}%` : '-%';
+
+            header.appendChild(titleSpan);
+            header.appendChild(valueStrong);
+
+            const periodDiv = document.createElement('div');
+            periodDiv.className = 'rate-card-meta';
+            periodDiv.textContent = periodText;
+
+            const detailDiv = document.createElement('div');
+            detailDiv.className = 'rate-card-meta';
+            detailDiv.textContent = detailText;
+
+            card.appendChild(header);
+            card.appendChild(periodDiv);
+            card.appendChild(detailDiv);
+            return card;
+        }
+
+        function renderScanRates(attendanceRates) {
+            const rateBox = document.getElementById('scan-rate-box');
+            if (!rateBox) return;
+
+            if (!attendanceRates || !attendanceRates.total) {
+                rateBox.style.display = 'none';
+                rateBox.innerHTML = '';
+                return;
+            }
+
+            rateBox.innerHTML = '';
+            const total = attendanceRates.total;
+            const totalDetail = `出席 ${total.attendDays}日 / 活動日 ${total.totalActivityDays}日（欠席 ${total.totalAbsentDays}日・休日除外 ${total.excludedHolidayDays}日）`;
+            rateBox.appendChild(
+                createRateCard(
+                    '総合出席率（4月1日〜）',
+                    `期間: ${total.startDate} 〜 ${total.endDate}`,
+                    total.rate,
+                    totalDetail,
+                    false
+                )
+            );
+
+            if (attendanceRates.custom) {
+                const c = attendanceRates.custom;
+                const periodText = c.endDate
+                    ? `期間: ${c.startDate} 〜 ${c.endDate}`
+                    : `期間: ${c.startDate} 〜 本日 (${c.effectiveEndDate})`;
+                let detailText = '';
+                if (c.rate === null && c.beforeStart) {
+                    detailText = `対象期間前です（${c.startDate} 開始予定）`;
+                } else if (c.rate === null && c.totalActivityDays === undefined) {
+                    detailText = '期間設定が不正です';
+                } else {
+                    detailText = `出席 ${c.attendDays}日 / 活動日 ${c.totalActivityDays}日（欠席 ${c.totalAbsentDays}日・休日除外 ${c.excludedHolidayDays}日）`;
+                }
+                rateBox.appendChild(
+                    createRateCard(
+                        c.title || '指定期間の出席率',
+                        periodText,
+                        c.rate,
+                        detailText,
+                        true
+                    )
+                );
+            }
+
+            rateBox.style.display = 'block';
+        }
+
+        function showResult(message, isSuccess, attendanceRates) {
+            const resultDiv = document.getElementById('scan-result');
+            const rateBox = document.getElementById('scan-rate-box');
+            resultDiv.textContent = message;
+            resultDiv.className = isSuccess ? 'success' : 'error';
+            resultDiv.style.display = 'block';
+
+            if (isSuccess && attendanceRates) {
+                renderScanRates(attendanceRates);
+            } else if (rateBox) {
+                rateBox.style.display = 'none';
+                rateBox.innerHTML = '';
+            }
+            
+            playSound(isSuccess ? 'success' : 'error');
+            
+            clearTimeout(scanTimeout);
+            scanTimeout = setTimeout(() => {
+                resultDiv.style.display = 'none';
+                if (rateBox) {
+                    rateBox.style.display = 'none';
+                    rateBox.innerHTML = '';
+                }
+            }, 5000);
+        }
+
+        function processBarcode() {
+            clearTimeout(typingTimer);
+            
+            let rawText = inputField.value.trim();
+            if (!rawText) return;
+            
+            // 読み取り完了後に全角英数字を半角に変換（IME対策）
+            let decodedText = rawText.replace(/[Ａ-Ｚａ-ｚ０-９]/g, function(s) {
+                return String.fromCharCode(s.charCodeAt(0) - 0xFEE0);
+            }).trim();
+
+            inputField.value = ''; // 入力をクリアして次のスキャンに備える
+            inputField.focus();
+            
+            const upperText = decodedText.toUpperCase();
+            let userId = null;
+            if (upperText.startsWith("UID")) {
+                userId = upperText.substring(3).trim();
+            } else if (decodedText.toLowerCase().startsWith("user_id:")) {
+                userId = decodedText.split(":")[1].trim();
+            } else if (/^\d+$/.test(decodedText)) {
+                userId = decodedText;
+            }
+            
+            if (userId) {
+                submitScan(userId);
+            } else {
+                showResult(`無効なバーコードです (読取内容: ${decodedText})`, false);
+            }
+        }
+
+        // 入力途中で変換を行うとIMEが誤作動するため、入力が途切れたタイミングで処理する
+        inputField.addEventListener('input', () => {
+            clearTimeout(typingTimer);
+            // バーコードリーダーの入力が終わったかを判定 (300ms入力がなければ自動送信)
+            typingTimer = setTimeout(() => {
+                if (inputField.value.trim().length > 0) {
+                    processBarcode();
+                }
+            }, 300);
+        });
+
+        // Enterキーが送信された場合の処理
+        document.getElementById('scan-form').addEventListener('submit', (e) => {
+            e.preventDefault(); // デフォルトのフォーム送信を防ぐ
+            processBarcode();
+        });
+    </script>
+</body>
+</html>
